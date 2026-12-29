@@ -1,0 +1,77 @@
+
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+
+node_modules/
+.next/
+out/
+build/
+dist/
+
+# Next.js generated files
+next-env.d.ts
+
+# Package manager logs
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+
+
+__pycache__/
+*.py[cod]
+*$py.class
+
+venv/
+.venv/
+env/
+ENV/
+
+# Python packaging
+build/
+dist/
+*.egg-info/
+.eggs/
+wheels/
+pip-wheel-metadata/
+
+
+# ==========================================
+# DATABASE / POSTGRESQL
+# ==========================================
+*.sql.bak
+*.dump
+*.backup
+
+# Local database files
+*.sqlite
+*.sqlite3
+*.db
+
+# PostgreSQL data directories
+pgdata/
+postgres-data/
+
+# ==========================================
+# DOCKER
+# ==========================================
+.docker/
+docker-data/
+
+# ==========================================
+# UPLOADED SOP FILES / USER DATA
+# ==========================================
+uploads/
+storage/
+data/uploads/
+*.pdf
+*.docx
+
+!uploads/.gitkeep
+
+DEPLOYMENT.md
+poc.txt

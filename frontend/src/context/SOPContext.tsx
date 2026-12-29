@@ -1,0 +1,216 @@
+"use client";
+
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import {
+  ApiDocumentSummary,
+  approveDocument as apiApproveDocument,
+  askQuestion as apiAskQuestion,
+  fetchDocuments as apiFetchDocuments,
+  ingestDocument as apiIngestDocument,
+  reindexDocument as apiReindexDocument,
+  submitFeedback as apiSubmitFeedback,
+} from "@/lib/api";
+import { ChatMessage, Citation, DocStatus, SOPDocument } from "@/types/sop";
+
+interface SOPContextValue {
+  documents: SOPDocument[];
+  loadingDocs: boolean;
+  docsError: string | null;
+  refreshDocuments: () => Promise<void>;
+  uploadDocument: (params: {
+    file: File;
+    name: string;
+    version: string;
+    status: "current" | "superseded" | "draft";
+    effectiveDate?: string;
+    approve?: boolean;
+    adminKey?: string;
+  }) => Promise<string>;
+  approveDoc: (id: string, adminKey?: string) => Promise<void>;
+  reindexDoc: (id: string, adminKey?: string) => Promise<string>;
+  messages: ChatMessage[];
+  sendQuestion: (question: string) => Promise<void>;
+  asking: boolean;
+  chatError: string | null;
+  submitFeedback: (messageId: string, questionId: number, feedback: "up" | "down") => Promise<void>;
+}
+
+const SOPContext = createContext<SOPContextValue | undefined>(undefined);
+
+function mapStatus(status: ApiDocumentSummary["status"]): DocStatus {
+  if (status === "current") return "Current";
+  if (status === "superseded") return "Superseded";
+  return "Processing";
+}
+
+function mapDoc(d: ApiDocumentSummary): SOPDocument {
+  return {
+    id: String(d.id),
+    name: d.name,
+    version: d.version,
+    fileType: d.file_type,
+    uploadDate: d.uploaded_at.slice(0, 10),
+    status: mapStatus(d.status),
+    chunksCount: d.chunks_count,
+    owner: d.status === "draft" ? "Draft" : "SOP Admin",
+    summary: `${d.file_type} · ${d.chunks_count} chunks · status: ${d.status}`,
+    sections: [],
+  };
+}
+
+export function SOPProvider({ children }: { children: React.ReactNode }) {
+  const [documents, setDocuments] = useState<SOPDocument[]>([]);
+  const [loadingDocs, setLoadingDocs] = useState(true);
+  const [docsError, setDocsError] = useState<string | null>(null);
+
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [asking, setAsking] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
+
+  const refreshDocuments = useCallback(async () => {
+    setLoadingDocs(true);
+    setDocsError(null);
+    try {
+      const rows = await apiFetchDocuments();
+      setDocuments(rows.map(mapDoc));
+    } catch (err) {
+      setDocsError(err instanceof Error ? err.message : "Failed to load documents");
+    } finally {
+      setLoadingDocs(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshDocuments();
+  }, [refreshDocuments]);
+
+  const uploadDocument = async (params: {
+    file: File;
+    name: string;
+    version: string;
+    status: "current" | "superseded" | "draft";
+    effectiveDate?: string;
+    approve?: boolean;
+    adminKey?: string;
+  }) => {
+    const res = await apiIngestDocument(params);
+    await refreshDocuments();
+    return res.message;
+  };
+
+  const approveDoc = async (id: string, adminKey?: string) => {
+    await apiApproveDocument(Number(id), adminKey);
+    await refreshDocuments();
+  };
+
+  const reindexDoc = async (id: string, adminKey?: string) => {
+    const res = await apiReindexDocument(Number(id), adminKey);
+    await refreshDocuments();
+    return res.message;
+  };
+
+  const sendQuestion = async (question: string) => {
+    const trimmed = question.trim();
+    if (!trimmed) return;
+
+    const userMsg: ChatMessage = {
+      id: `user-${Date.now()}`,
+      role: "user",
+      content: trimmed,
+      timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+    };
+
+    setMessages((prev) => [...prev, userMsg]);
+    setAsking(true);
+    setChatError(null);
+
+    try {
+      const res = await apiAskQuestion(trimmed);
+      const chunkMap = new Map(res.retrieved_chunks.map((c) => [c.chunk_id, c]));
+
+      const citations: Citation[] = res.citations.map((c, idx) => {
+        const chunk = chunkMap.get(c.chunk_id);
+        return {
+          id: `cit-${res.question_id}-${c.chunk_id}-${idx}`,
+          documentId: String(c.document_id),
+          documentName: c.sop_name,
+          version: `v${c.version}`,
+          sectionHeading: c.section_heading,
+          passage: chunk?.content || "",
+          pageNumber: c.page_number ?? undefined,
+        };
+      });
+
+      const assistantMsg: ChatMessage = {
+        id: `assistant-${res.question_id}`,
+        questionId: res.question_id,
+        role: "assistant",
+        content: res.answer,
+        timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+        citations,
+        notFound: res.refused,
+        feedback: null,
+      };
+
+      setMessages((prev) => [...prev, assistantMsg]);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to get answer";
+      setChatError(msg);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `err-${Date.now()}`,
+          role: "assistant",
+          content: `Error: ${msg}`,
+          timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+          notFound: true,
+        },
+      ]);
+    } finally {
+      setAsking(false);
+    }
+  };
+
+  const submitFeedback = async (
+    messageId: string,
+    questionId: number,
+    feedback: "up" | "down"
+  ) => {
+    const rating: 1 | -1 = feedback === "up" ? 1 : -1;
+    setMessages((prev) =>
+      prev.map((m) => (m.id === messageId ? { ...m, feedback } : m))
+    );
+    try {
+      await apiSubmitFeedback(questionId, rating);
+    } catch (err) {
+      setChatError(err instanceof Error ? err.message : "Failed to save feedback");
+    }
+  };
+
+  return (
+    <SOPContext.Provider
+      value={{
+        documents,
+        loadingDocs,
+        docsError,
+        refreshDocuments,
+        uploadDocument,
+        approveDoc,
+        reindexDoc,
+        messages,
+        sendQuestion,
+        asking,
+        chatError,
+        submitFeedback,
+      }}
+    >
+      {children}
+    </SOPContext.Provider>
+  );
+}
+
+export function useSOP() {
+  const ctx = useContext(SOPContext);
+  if (!ctx) throw new Error("useSOP must be used within SOPProvider");
+  return ctx;
+}
