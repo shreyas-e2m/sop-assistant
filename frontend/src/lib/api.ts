@@ -91,12 +91,18 @@ async function handleResponse<T>(res: Response): Promise<T> {
 }
 
 export async function fetchDocuments(): Promise<ApiDocumentSummary[]> {
-  const res = await fetch(`${API_BASE}/api/documents`, { cache: "no-store" });
+  const res = await fetch(`${API_BASE}/api/documents`, {
+    cache: "no-store",
+    credentials: "include",
+  });
   return handleResponse<ApiDocumentSummary[]>(res);
 }
 
 export async function fetchDocumentDetail(id: number): Promise<ApiDocumentDetail> {
-  const res = await fetch(`${API_BASE}/api/documents/${id}`, { cache: "no-store" });
+  const res = await fetch(`${API_BASE}/api/documents/${id}`, {
+    cache: "no-store",
+    credentials: "include",
+  });
   return handleResponse<ApiDocumentDetail>(res);
 }
 
@@ -124,6 +130,7 @@ export async function ingestDocument(params: {
     method: "POST",
     headers,
     body: formData,
+    credentials: "include",
   });
   return handleResponse<ApiIngestResponse>(res);
 }
@@ -134,6 +141,7 @@ export async function approveDocument(id: number, adminKey?: string): Promise<vo
   const res = await fetch(`${API_BASE}/api/documents/${id}/approve`, {
     method: "POST",
     headers,
+    credentials: "include",
   });
   await handleResponse(res);
 }
@@ -144,24 +152,151 @@ export async function reindexDocument(id: number, adminKey?: string): Promise<Ap
   const res = await fetch(`${API_BASE}/api/documents/${id}/reindex`, {
     method: "POST",
     headers,
+    credentials: "include",
   });
   return handleResponse<ApiIngestResponse>(res);
 }
 
-export async function askQuestion(question: string): Promise<ApiAskResponse> {
+export async function deleteDocument(id: number, adminKey?: string): Promise<{
+  document_id: number;
+  name: string;
+  version: string;
+  deleted_chunks: number;
+  file_deleted: boolean;
+  message: string;
+}> {
+  const headers: HeadersInit = {};
+  if (adminKey) headers["X-Admin-Key"] = adminKey;
+  const res = await fetch(`${API_BASE}/api/documents/${id}`, {
+    method: "DELETE",
+    headers,
+    credentials: "include",
+  });
+  return handleResponse(res);
+}
+
+export async function askQuestion(
+  question: string,
+  conversationId?: number
+): Promise<ApiAskResponse & { conversation_id?: number; conversation_title?: string }> {
   const res = await fetch(`${API_BASE}/api/ask`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question }),
+    credentials: "include",
+    body: JSON.stringify({
+      question,
+      ...(conversationId ? { conversation_id: conversationId } : {}),
+    }),
   });
-  return handleResponse<ApiAskResponse>(res);
+  return handleResponse(res);
 }
 
 export async function submitFeedback(questionId: number, rating: 1 | -1): Promise<ApiFeedbackResponse> {
   const res = await fetch(`${API_BASE}/api/feedback`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    credentials: "include",
     body: JSON.stringify({ question_id: questionId, rating }),
   });
   return handleResponse<ApiFeedbackResponse>(res);
+}
+
+export interface ApiUser {
+  id: number;
+  email: string;
+  name: string;
+  role: "admin" | "employee";
+}
+
+export interface ApiConversationSummary {
+  id: number;
+  title: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ApiMessageOut {
+  id: number;
+  conversation_id: number;
+  role: "user" | "assistant";
+  content: string;
+  citations: ApiCitation[];
+  refused: boolean;
+  question_id: number | null;
+  created_at: string;
+}
+
+export interface ApiConversationDetail extends ApiConversationSummary {
+  messages: ApiMessageOut[];
+}
+
+export async function login(email: string, password: string): Promise<ApiUser> {
+  const res = await fetch(`${API_BASE}/api/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify({ email, password }),
+  });
+  return handleResponse<ApiUser>(res);
+}
+
+export async function logout(): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/auth/logout`, {
+    method: "POST",
+    credentials: "include",
+  });
+  await handleResponse(res);
+}
+
+export async function fetchCurrentUser(): Promise<ApiUser | null> {
+  const res = await fetch(`${API_BASE}/api/auth/me`, {
+    cache: "no-store",
+    credentials: "include",
+  });
+  if (res.status === 401) return null;
+  return handleResponse<ApiUser>(res);
+}
+
+export async function fetchConversations(): Promise<ApiConversationSummary[]> {
+  const res = await fetch(`${API_BASE}/api/conversations`, {
+    cache: "no-store",
+    credentials: "include",
+  });
+  return handleResponse<ApiConversationSummary[]>(res);
+}
+
+export async function createConversation(title?: string): Promise<ApiConversationSummary> {
+  const res = await fetch(`${API_BASE}/api/conversations`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify({ title }),
+  });
+  return handleResponse<ApiConversationSummary>(res);
+}
+
+export async function fetchConversationDetail(id: number): Promise<ApiConversationDetail> {
+  const res = await fetch(`${API_BASE}/api/conversations/${id}`, {
+    cache: "no-store",
+    credentials: "include",
+  });
+  return handleResponse<ApiConversationDetail>(res);
+}
+
+export async function renameConversation(id: number, title: string): Promise<ApiConversationSummary> {
+  const res = await fetch(`${API_BASE}/api/conversations/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify({ title }),
+  });
+  return handleResponse<ApiConversationSummary>(res);
+}
+
+export async function deleteConversation(id: number): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/conversations/${id}`, {
+    method: "DELETE",
+    credentials: "include",
+  });
+  await handleResponse(res);
 }

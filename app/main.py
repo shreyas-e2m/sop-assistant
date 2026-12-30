@@ -1,8 +1,9 @@
+import json
 from datetime import date
 from pathlib import Path
 from typing import Literal, Optional
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
@@ -12,11 +13,28 @@ from app.schemas import (
     AskRequest,
     AskResponse,
     ChunkDetail,
+    ConversationCreateRequest,
+    ConversationDetail,
+    ConversationRenameRequest,
+    ConversationSummary,
+    DeleteDocumentResponse,
     DocumentDetail,
     DocumentSummary,
     FeedbackRequest,
     FeedbackResponse,
     IngestResponse,
+    LoginRequest,
+    MessageOut,
+    UserOut,
+)
+from app.services.auth import (
+    clear_session_cookie,
+    create_session_token,
+    get_current_user_optional,
+    require_admin,
+    require_authenticated_user,
+    set_session_cookie,
+    verify_password,
 )
 from app.services.embeddings import embed_documents
 from app.services.generation import generate_answer
@@ -39,18 +57,41 @@ app.add_middleware(
 )
 
 
-def require_admin(
-    x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
-    authorization: Optional[str] = Header(default=None),
-) -> None:
-    """Enforce admin API key when ADMIN_API_KEY is configured."""
-    if not settings.admin_api_key:
-        return
-    token = x_admin_key
-    if not token and authorization and authorization.lower().startswith("bearer "):
-        token = authorization[7:].strip()
-    if token != settings.admin_api_key:
-        raise HTTPException(status_code=401, detail="Invalid or missing admin credentials.")
+@app.post("/api/auth/login", response_model=UserOut)
+def api_login(payload: LoginRequest, response: Response):
+    """Authenticate user with email and password, setting an HTTP-only session cookie."""
+    email = payload.email.strip().lower()
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, email, name, password_hash, role, is_active
+                FROM users
+                WHERE email = %s;
+                """,
+                (email,),
+            )
+            user = cur.fetchone()
+
+    if not user or not user["is_active"] or not verify_password(payload.password, user["password_hash"]):
+        raise HTTPException(status_code=401, detail="Invalid email or password.")
+
+    token = create_session_token(user["id"], user["role"])
+    set_session_cookie(response, token)
+    return UserOut(id=user["id"], email=user["email"], name=user["name"], role=user["role"])
+
+
+@app.post("/api/auth/logout")
+def api_logout(response: Response):
+    """Clear the session cookie."""
+    clear_session_cookie(response)
+    return {"message": "Logged out."}
+
+
+@app.get("/api/auth/me", response_model=UserOut)
+def api_me(user: dict = Depends(require_authenticated_user)):
+    """Return the currently authenticated user."""
+    return UserOut(**user)
 
 
 @app.get("/health")
@@ -106,8 +147,15 @@ async def api_ingest(
         raise HTTPException(status_code=500, detail=f"Ingestion failed: {exc}")
 
 
+def _generate_title(question: str) -> str:
+    cleaned = " ".join(question.strip().split())
+    if len(cleaned) <= 60:
+        return cleaned
+    return cleaned[:57].rstrip() + "..."
+
+
 @app.post("/api/ask", response_model=AskResponse)
-def api_ask(payload: AskRequest):
+def api_ask(payload: AskRequest, user: dict = Depends(require_authenticated_user)):
     """Embed the question, retrieve relevant current SOP chunks, and generate a cited answer."""
     try:
         chunks = retrieve_relevant_chunks(payload.question)
@@ -115,8 +163,48 @@ def api_ask(payload: AskRequest):
             payload.question, chunks
         )
 
+        citations_dicts = [
+            c.model_dump() if hasattr(c, "model_dump") else dict(c)
+            for c in citations
+        ]
+
         with get_connection() as conn:
             with conn.cursor() as cur:
+                conv_id = payload.conversation_id
+                conv_title: Optional[str] = None
+
+                if conv_id is not None:
+                    cur.execute(
+                        "SELECT id, title FROM conversations WHERE id = %s AND user_id = %s;",
+                        (conv_id, user["id"]),
+                    )
+                    conv = cur.fetchone()
+                    if not conv:
+                        raise HTTPException(status_code=404, detail="Conversation not found.")
+                    conv_title = conv["title"]
+                    if conv_title == "New Chat":
+                        conv_title = _generate_title(payload.question)
+                        cur.execute(
+                            "UPDATE conversations SET title = %s, updated_at = NOW() WHERE id = %s;",
+                            (conv_title, conv_id),
+                        )
+                    else:
+                        cur.execute(
+                            "UPDATE conversations SET updated_at = NOW() WHERE id = %s;",
+                            (conv_id,),
+                        )
+                else:
+                    conv_title = _generate_title(payload.question)
+                    cur.execute(
+                        """
+                        INSERT INTO conversations (user_id, title)
+                        VALUES (%s, %s)
+                        RETURNING id;
+                        """,
+                        (user["id"], conv_title),
+                    )
+                    conv_id = cur.fetchone()["id"]
+
                 cur.execute(
                     """
                     INSERT INTO questions (question, answer)
@@ -127,6 +215,21 @@ def api_ask(payload: AskRequest):
                 )
                 question_id = cur.fetchone()["id"]
 
+                cur.execute(
+                    """
+                    INSERT INTO messages (conversation_id, role, content)
+                    VALUES (%s, 'user', %s);
+                    """,
+                    (conv_id, payload.question),
+                )
+                cur.execute(
+                    """
+                    INSERT INTO messages (conversation_id, role, content, citations_json, refused, question_id)
+                    VALUES (%s, 'assistant', %s, %s::jsonb, %s, %s);
+                    """,
+                    (conv_id, answer, json.dumps(citations_dicts), refused, question_id),
+                )
+
         return AskResponse(
             question_id=question_id,
             question=payload.question,
@@ -135,12 +238,16 @@ def api_ask(payload: AskRequest):
             citations=citations,
             chunk_ids=chunk_ids,
             retrieved_chunks=chunks,
+            conversation_id=conv_id,
+            conversation_title=conv_title,
         )
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Question answering failed: {exc}")
 
 
-@app.post("/api/feedback", response_model=FeedbackResponse)
+@app.post("/api/feedback", response_model=FeedbackResponse, dependencies=[Depends(require_authenticated_user)])
 def api_feedback(payload: FeedbackRequest):
     """Store thumbs-up (1) or thumbs-down (-1) feedback for a stored answer."""
     try:
@@ -173,7 +280,7 @@ def api_feedback(payload: FeedbackRequest):
         raise HTTPException(status_code=500, detail=f"Failed to store feedback: {exc}")
 
 
-@app.get("/api/documents", response_model=list[DocumentSummary])
+@app.get("/api/documents", response_model=list[DocumentSummary], dependencies=[Depends(require_admin)])
 def api_list_documents():
     """List all uploaded SOP document versions with their chunk counts."""
     try:
@@ -204,7 +311,7 @@ def api_list_documents():
         raise HTTPException(status_code=500, detail=f"Failed to list documents: {exc}")
 
 
-@app.get("/api/documents/{document_id}", response_model=DocumentDetail)
+@app.get("/api/documents/{document_id}", response_model=DocumentDetail, dependencies=[Depends(require_admin)])
 def api_get_document(document_id: int):
     """Get a single SOP document version and all of its indexed chunks."""
     try:
@@ -388,3 +495,193 @@ def api_reindex_document(document_id: int):
         raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Re-index failed: {exc}")
+
+
+@app.delete(
+    "/api/documents/{document_id}",
+    response_model=DeleteDocumentResponse,
+    dependencies=[Depends(require_admin)],
+)
+def api_delete_document(document_id: int):
+    """Delete a single SOP document version, its chunks/embeddings, and unreferenced file."""
+    try:
+        file_path_str: Optional[str] = None
+        file_deleted = False
+
+        with get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT id, name, version, file_path FROM documents WHERE id = %s;",
+                    (document_id,),
+                )
+                doc = cur.fetchone()
+                if not doc:
+                    raise HTTPException(status_code=404, detail=f"Document {document_id} not found.")
+
+                file_path_str = doc["file_path"]
+                cur.execute("SELECT COUNT(*)::int AS cnt FROM chunks WHERE document_id = %s;", (document_id,))
+                deleted_chunks = cur.fetchone()["cnt"]
+
+                cur.execute("DELETE FROM documents WHERE id = %s;", (document_id,))
+
+                cur.execute(
+                    "SELECT COUNT(*)::int AS cnt FROM documents WHERE file_path = %s;",
+                    (file_path_str,),
+                )
+                remaining_refs = cur.fetchone()["cnt"]
+
+        if remaining_refs == 0 and file_path_str:
+            candidate = Path(file_path_str)
+            if not candidate.is_absolute():
+                candidate = settings.upload_dir / candidate
+            if candidate.exists() and candidate.is_file():
+                candidate.unlink()
+                file_deleted = True
+
+        return DeleteDocumentResponse(
+            document_id=doc["id"],
+            name=doc["name"],
+            version=doc["version"],
+            deleted_chunks=deleted_chunks,
+            file_deleted=file_deleted,
+            message=f"Deleted {doc['name']} v{doc['version']} ({deleted_chunks} chunks).",
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to delete document: {exc}")
+
+
+@app.get("/api/conversations", response_model=list[ConversationSummary])
+def api_list_conversations(user: dict = Depends(require_authenticated_user)):
+    """List conversations belonging to the authenticated user, sorted by most recently updated."""
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, title, created_at, updated_at
+                FROM conversations
+                WHERE user_id = %s
+                ORDER BY updated_at DESC, id DESC;
+                """,
+                (user["id"],),
+            )
+            rows = cur.fetchall()
+    return [ConversationSummary(**row) for row in rows]
+
+
+@app.post("/api/conversations", response_model=ConversationSummary)
+def api_create_conversation(
+    payload: ConversationCreateRequest,
+    user: dict = Depends(require_authenticated_user),
+):
+    """Create a new conversation for the authenticated user."""
+    title = (payload.title or "New Chat").strip() or "New Chat"
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO conversations (user_id, title)
+                VALUES (%s, %s)
+                RETURNING id, title, created_at, updated_at;
+                """,
+                (user["id"], title),
+            )
+            row = cur.fetchone()
+    return ConversationSummary(**row)
+
+
+@app.get("/api/conversations/{conversation_id}", response_model=ConversationDetail)
+def api_get_conversation(
+    conversation_id: int,
+    user: dict = Depends(require_authenticated_user),
+):
+    """Get a conversation and its messages for the authenticated user."""
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, title, created_at, updated_at
+                FROM conversations
+                WHERE id = %s AND user_id = %s;
+                """,
+                (conversation_id, user["id"]),
+            )
+            conv = cur.fetchone()
+            if not conv:
+                raise HTTPException(status_code=404, detail="Conversation not found.")
+
+            cur.execute(
+                """
+                SELECT id, conversation_id, role, content, citations_json, refused, question_id, created_at
+                FROM messages
+                WHERE conversation_id = %s
+                ORDER BY created_at ASC, id ASC;
+                """,
+                (conversation_id,),
+            )
+            msg_rows = cur.fetchall()
+
+    messages = [
+        MessageOut(
+            id=m["id"],
+            conversation_id=m["conversation_id"],
+            role=m["role"],
+            content=m["content"],
+            citations=m["citations_json"] or [],
+            refused=m["refused"],
+            question_id=m["question_id"],
+            created_at=m["created_at"],
+        )
+        for m in msg_rows
+    ]
+    return ConversationDetail(**conv, messages=messages)
+
+
+@app.patch("/api/conversations/{conversation_id}", response_model=ConversationSummary)
+def api_rename_conversation(
+    conversation_id: int,
+    payload: ConversationRenameRequest,
+    user: dict = Depends(require_authenticated_user),
+):
+    """Rename a conversation owned by the authenticated user."""
+    title = payload.title.strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="Title cannot be empty.")
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE conversations
+                SET title = %s, updated_at = NOW()
+                WHERE id = %s AND user_id = %s
+                RETURNING id, title, created_at, updated_at;
+                """,
+                (title, conversation_id, user["id"]),
+            )
+            row = cur.fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail="Conversation not found.")
+    return ConversationSummary(**row)
+
+
+@app.delete("/api/conversations/{conversation_id}")
+def api_delete_conversation(
+    conversation_id: int,
+    user: dict = Depends(require_authenticated_user),
+):
+    """Delete a conversation owned by the authenticated user."""
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                DELETE FROM conversations
+                WHERE id = %s AND user_id = %s
+                RETURNING id;
+                """,
+                (conversation_id, user["id"]),
+            )
+            row = cur.fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail="Conversation not found.")
+    return {"deleted": True, "conversation_id": conversation_id}

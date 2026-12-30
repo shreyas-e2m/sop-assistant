@@ -38,6 +38,7 @@ class Citation(BaseModel):
 
 class AskRequest(BaseModel):
     question: str = Field(..., min_length=3, max_length=2000)
+    conversation_id: Optional[int] = Field(default=None, gt=0)
 
 
 class AskResponse(BaseModel):
@@ -48,6 +49,8 @@ class AskResponse(BaseModel):
     citations: list[Citation]
     chunk_ids: list[int]
     retrieved_chunks: list[RetrievedChunk]
+    conversation_id: Optional[int] = None
+    conversation_title: Optional[str] = None
 
 
 class FeedbackRequest(BaseModel):
@@ -94,3 +97,54 @@ class ApproveResponse(BaseModel):
     status: Literal["current", "superseded", "draft"]
     superseded_document_id: Optional[int] = None
     message: str
+
+
+class DeleteDocumentResponse(BaseModel):
+    document_id: int
+    name: str
+    version: str
+    deleted_chunks: int
+    file_deleted: bool
+    message: str
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=255)
+    password: str = Field(..., min_length=1, max_length=255)
+
+
+class UserOut(BaseModel):
+    id: int
+    email: str
+    name: str
+    role: Literal["admin", "employee"]
+
+
+class ConversationCreateRequest(BaseModel):
+    title: Optional[str] = Field(default=None, max_length=200)
+
+
+class ConversationRenameRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+
+
+class ConversationSummary(BaseModel):
+    id: int
+    title: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class MessageOut(BaseModel):
+    id: int
+    conversation_id: int
+    role: Literal["user", "assistant"]
+    content: str
+    citations: list[Citation] = []
+    refused: bool = False
+    question_id: Optional[int] = None
+    created_at: datetime
+
+
+class ConversationDetail(ConversationSummary):
+    messages: list[MessageOut]

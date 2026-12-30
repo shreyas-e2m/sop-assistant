@@ -2,14 +2,21 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import {
+  ApiConversationSummary,
   ApiDocumentSummary,
   approveDocument as apiApproveDocument,
   askQuestion as apiAskQuestion,
+  deleteConversation as apiDeleteConversation,
+  deleteDocument as apiDeleteDocument,
+  fetchConversationDetail as apiFetchConversationDetail,
+  fetchConversations as apiFetchConversations,
   fetchDocuments as apiFetchDocuments,
   ingestDocument as apiIngestDocument,
   reindexDocument as apiReindexDocument,
+  renameConversation as apiRenameConversation,
   submitFeedback as apiSubmitFeedback,
 } from "@/lib/api";
+import { useAuth } from "@/context/AuthContext";
 import { ChatMessage, Citation, DocStatus, SOPDocument } from "@/types/sop";
 
 interface SOPContextValue {
@@ -28,6 +35,15 @@ interface SOPContextValue {
   }) => Promise<string>;
   approveDoc: (id: string, adminKey?: string) => Promise<void>;
   reindexDoc: (id: string, adminKey?: string) => Promise<string>;
+  deleteDoc: (id: string, adminKey?: string) => Promise<string>;
+  conversations: ApiConversationSummary[];
+  activeConversationId: number | null;
+  loadingConversations: boolean;
+  refreshConversations: () => Promise<void>;
+  selectConversation: (id: number) => Promise<void>;
+  startNewChat: () => void;
+  renameConv: (id: number, title: string) => Promise<void>;
+  deleteConv: (id: number) => Promise<void>;
   messages: ChatMessage[];
   sendQuestion: (question: string) => Promise<void>;
   asking: boolean;
@@ -59,15 +75,25 @@ function mapDoc(d: ApiDocumentSummary): SOPDocument {
 }
 
 export function SOPProvider({ children }: { children: React.ReactNode }) {
+  const { user } = useAuth();
   const [documents, setDocuments] = useState<SOPDocument[]>([]);
-  const [loadingDocs, setLoadingDocs] = useState(true);
+  const [loadingDocs, setLoadingDocs] = useState(false);
   const [docsError, setDocsError] = useState<string | null>(null);
+
+  const [conversations, setConversations] = useState<ApiConversationSummary[]>([]);
+  const [activeConversationId, setActiveConversationId] = useState<number | null>(null);
+  const [loadingConversations, setLoadingConversations] = useState(false);
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [asking, setAsking] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
 
   const refreshDocuments = useCallback(async () => {
+    if (!user || user.role !== "admin") {
+      setDocuments([]);
+      setLoadingDocs(false);
+      return;
+    }
     setLoadingDocs(true);
     setDocsError(null);
     try {
@@ -78,11 +104,30 @@ export function SOPProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setLoadingDocs(false);
     }
-  }, []);
+  }, [user]);
+
+  const refreshConversations = useCallback(async () => {
+    if (!user) {
+      setConversations([]);
+      setActiveConversationId(null);
+      setMessages([]);
+      return;
+    }
+    setLoadingConversations(true);
+    try {
+      const list = await apiFetchConversations();
+      setConversations(list);
+    } catch (err) {
+      setChatError(err instanceof Error ? err.message : "Failed to load conversations");
+    } finally {
+      setLoadingConversations(false);
+    }
+  }, [user]);
 
   useEffect(() => {
     void refreshDocuments();
-  }, [refreshDocuments]);
+    void refreshConversations();
+  }, [refreshDocuments, refreshConversations]);
 
   const uploadDocument = async (params: {
     file: File;
@@ -109,6 +154,64 @@ export function SOPProvider({ children }: { children: React.ReactNode }) {
     return res.message;
   };
 
+  const deleteDoc = async (id: string, adminKey?: string) => {
+    const res = await apiDeleteDocument(Number(id), adminKey);
+    await refreshDocuments();
+    return res.message;
+  };
+
+  const selectConversation = async (id: number) => {
+    setChatError(null);
+    try {
+      const detail = await apiFetchConversationDetail(id);
+      setActiveConversationId(detail.id);
+      setMessages(
+        detail.messages.map((m) => ({
+          id: `msg-${m.id}`,
+          questionId: m.question_id ?? undefined,
+          role: m.role,
+          content: m.content,
+          timestamp: new Date(m.created_at).toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
+          citations: (m.citations || []).map((c, idx) => ({
+            id: `cit-${m.id}-${c.chunk_id}-${idx}`,
+            documentId: String(c.document_id),
+            documentName: c.sop_name,
+            version: `v${c.version}`,
+            sectionHeading: c.section_heading,
+            passage: "",
+            pageNumber: c.page_number ?? undefined,
+          })),
+          notFound: m.refused,
+          feedback: null,
+        }))
+      );
+    } catch (err) {
+      setChatError(err instanceof Error ? err.message : "Failed to load conversation");
+    }
+  };
+
+  const startNewChat = () => {
+    setActiveConversationId(null);
+    setMessages([]);
+    setChatError(null);
+  };
+
+  const renameConv = async (id: number, title: string) => {
+    await apiRenameConversation(id, title);
+    await refreshConversations();
+  };
+
+  const deleteConv = async (id: number) => {
+    await apiDeleteConversation(id);
+    if (activeConversationId === id) {
+      startNewChat();
+    }
+    await refreshConversations();
+  };
+
   const sendQuestion = async (question: string) => {
     const trimmed = question.trim();
     if (!trimmed) return;
@@ -125,7 +228,11 @@ export function SOPProvider({ children }: { children: React.ReactNode }) {
     setChatError(null);
 
     try {
-      const res = await apiAskQuestion(trimmed);
+      const res = await apiAskQuestion(trimmed, activeConversationId ?? undefined);
+      if (res.conversation_id && res.conversation_id !== activeConversationId) {
+        setActiveConversationId(res.conversation_id);
+      }
+      void refreshConversations();
       const chunkMap = new Map(res.retrieved_chunks.map((c) => [c.chunk_id, c]));
 
       const citations: Citation[] = res.citations.map((c, idx) => {
@@ -197,6 +304,15 @@ export function SOPProvider({ children }: { children: React.ReactNode }) {
         uploadDocument,
         approveDoc,
         reindexDoc,
+        deleteDoc,
+        conversations,
+        activeConversationId,
+        loadingConversations,
+        refreshConversations,
+        selectConversation,
+        startNewChat,
+        renameConv,
+        deleteConv,
         messages,
         sendQuestion,
         asking,

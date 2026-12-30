@@ -31,6 +31,10 @@ class Settings:
         if o.strip()
     ]
     admin_api_key: str = os.getenv("ADMIN_API_KEY", "")
+    session_secret: str = os.getenv("SESSION_SECRET", "dev-insecure-change-me-in-production")
+    session_max_age_seconds: int = int(os.getenv("SESSION_MAX_AGE_SECONDS", str(60 * 60 * 24 * 7)))
+    cookie_secure: bool = os.getenv("COOKIE_SECURE", "false").lower() == "true"
+    cookie_samesite: str = os.getenv("COOKIE_SAMESITE", "lax")
 
 
 settings = Settings()

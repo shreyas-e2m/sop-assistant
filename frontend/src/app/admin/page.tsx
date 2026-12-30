@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   CheckCircle2,
   Eye,
@@ -8,11 +9,14 @@ import {
   FileText,
   GitBranch,
   KeyRound,
+  Loader2,
   RefreshCw,
   Search,
+  Trash2,
   Upload,
   X,
 } from "lucide-react";
+import { useAuth } from "@/context/AuthContext";
 import { useSOP } from "@/context/SOPContext";
 import { ApiChunkDetail, fetchDocumentDetail } from "@/lib/api";
 import { DocStatus, SOPDocument } from "@/types/sop";
@@ -48,6 +52,8 @@ function StatusBadge({ status }: { status: DocStatus }) {
 }
 
 export default function AdminPage() {
+  const router = useRouter();
+  const { user, loadingAuth } = useAuth();
   const {
     documents,
     loadingDocs,
@@ -56,7 +62,21 @@ export default function AdminPage() {
     uploadDocument,
     approveDoc,
     reindexDoc,
+    deleteDoc,
   } = useSOP();
+
+  const [deleteTarget, setDeleteTarget] = useState<SOPDocument | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  useEffect(() => {
+    if (!loadingAuth) {
+      if (!user) {
+        router.replace("/login");
+      } else if (user.role !== "admin") {
+        router.replace("/chat");
+      }
+    }
+  }, [user, loadingAuth, router]);
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("All");
@@ -160,6 +180,30 @@ export default function AdminPage() {
       setActionMsg(err instanceof Error ? err.message : "Re-index failed");
     }
   };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setActionMsg(null);
+    try {
+      const msg = await deleteDoc(deleteTarget.id, adminKey.trim() || undefined);
+      setActionMsg(msg);
+      setDeleteTarget(null);
+    } catch (err) {
+      setActionMsg(err instanceof Error ? err.message : "Delete failed");
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  if (loadingAuth || !user || user.role !== "admin") {
+    return (
+      <div className="flex min-h-[50vh] items-center justify-center text-sm text-slate-500">
+        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+        Checking authorization...
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -344,6 +388,14 @@ export default function AdminPage() {
                           <RefreshCw className="inline h-3.5 w-3.5 mr-1" />
                           Re-index
                         </button>
+                        <button
+                          onClick={() => setDeleteTarget(doc)}
+                          className="rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100"
+                          title="Delete document version"
+                        >
+                          <Trash2 className="inline h-3.5 w-3.5 mr-1" />
+                          Delete
+                        </button>
                       </div>
                     </td>
                   </tr>
@@ -488,6 +540,40 @@ export default function AdminPage() {
                   </div>
                 ))
               )}
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Delete Confirmation Modal */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+            <h3 className="text-lg font-semibold text-slate-900">Delete SOP Version</h3>
+            <p className="mt-2 text-sm text-slate-600">
+              Are you sure you want to permanently delete{" "}
+              <span className="font-semibold text-slate-900">
+                {deleteTarget.name} (v{deleteTarget.version})
+              </span>
+              ? This will remove only this version and its indexed chunks/embeddings.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setDeleteTarget(null)}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void handleConfirmDelete()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-4 py-2 text-sm font-medium text-white hover:bg-rose-700 disabled:opacity-60"
+              >
+                {deleting && <Loader2 className="h-4 w-4 animate-spin" />}
+                Delete Version
+              </button>
             </div>
           </div>
         </div>
