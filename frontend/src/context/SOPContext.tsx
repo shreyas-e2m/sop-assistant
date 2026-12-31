@@ -181,10 +181,11 @@ export function SOPProvider({ children }: { children: React.ReactNode }) {
             documentName: c.sop_name,
             version: `v${c.version}`,
             sectionHeading: c.section_heading,
-            passage: "",
+            passage: c.passage ?? "",
             pageNumber: c.page_number ?? undefined,
           })),
           notFound: m.refused,
+          responseType: m.response_type ?? (m.refused ? "insufficient_info" : "answer"),
           feedback: null,
         }))
       );
@@ -243,7 +244,7 @@ export function SOPProvider({ children }: { children: React.ReactNode }) {
           documentName: c.sop_name,
           version: `v${c.version}`,
           sectionHeading: c.section_heading,
-          passage: chunk?.content || "",
+          passage: c.passage ?? chunk?.content ?? "",
           pageNumber: c.page_number ?? undefined,
         };
       });
@@ -256,6 +257,7 @@ export function SOPProvider({ children }: { children: React.ReactNode }) {
         timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
         citations,
         notFound: res.refused,
+        responseType: res.response_type ?? (res.refused ? "insufficient_info" : "answer"),
         feedback: null,
       };
 
@@ -268,9 +270,10 @@ export function SOPProvider({ children }: { children: React.ReactNode }) {
         {
           id: `err-${Date.now()}`,
           role: "assistant",
-          content: `Error: ${msg}`,
+          content: "Something went wrong while contacting the SOP Assistant. Please try again.",
           timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-          notFound: true,
+          notFound: false,
+          responseType: "error",
         },
       ]);
     } finally {

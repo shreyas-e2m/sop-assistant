@@ -32,6 +32,8 @@ export interface Citation {
   supersededNote?: string;
 }
 
+export type ResponseType = "answer" | "insufficient_info" | "clarification" | "error";
+
 export interface ChatMessage {
   id: string;
   questionId?: number;
@@ -40,6 +42,7 @@ export interface ChatMessage {
   timestamp: string;
   citations?: Citation[];
   notFound?: boolean;
+  responseType?: ResponseType;
   supersededBanner?: string;
   feedback?: "up" | "down" | null;
   scenarioLabel?: string;

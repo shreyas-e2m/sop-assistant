@@ -1,7 +1,12 @@
+import logging
+import time
+
 from app.config import settings
 from app.db import get_connection
 from app.schemas import RetrievedChunk
 from app.services.embeddings import embed_query
+
+logger = logging.getLogger(__name__)
 
 
 def retrieve_relevant_chunks(
@@ -20,8 +25,24 @@ def retrieve_relevant_chunks(
         else settings.similarity_threshold
     )
 
-    query_embedding = embed_query(question)
+    logger.info(
+        "[RETRIEVAL] Starting retrieval | top_k=%d | similarity_threshold=%.4f | question=%r",
+        k,
+        threshold,
+        question,
+    )
 
+    embed_start = time.perf_counter()
+    query_embedding = embed_query(question)
+    embed_ms = (time.perf_counter() - embed_start) * 1000
+    logger.info(
+        "[RETRIEVAL] Embedded question | model=%s | dim=%d | elapsed=%.1fms",
+        settings.embedding_model,
+        len(query_embedding),
+        embed_ms,
+    )
+
+    db_start = time.perf_counter()
     with get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -45,8 +66,9 @@ def retrieve_relevant_chunks(
                 (query_embedding, query_embedding, threshold, query_embedding, k),
             )
             rows = cur.fetchall()
+    db_ms = (time.perf_counter() - db_start) * 1000
 
-    return [
+    chunks = [
         RetrievedChunk(
             chunk_id=row["chunk_id"],
             document_id=row["document_id"],
@@ -59,3 +81,33 @@ def retrieve_relevant_chunks(
         )
         for row in rows
     ]
+
+    if not chunks:
+        logger.warning(
+            "[RETRIEVAL] No chunks matched (status='current' AND similarity >= %.4f) | db_elapsed=%.1fms",
+            threshold,
+            db_ms,
+        )
+    else:
+        logger.info(
+            "[RETRIEVAL] Retrieved %d chunk(s) | db_elapsed=%.1fms",
+            len(chunks),
+            db_ms,
+        )
+        for rank, c in enumerate(chunks, start=1):
+            preview = " ".join(c.content.split())[:140]
+            logger.info(
+                "[RETRIEVAL]   #%d | similarity=%.4f (threshold=%.4f) | chunk_id=%d | doc_id=%d | sop=%r v%s | section=%r | page=%s | preview=%r",
+                rank,
+                c.similarity,
+                threshold,
+                c.chunk_id,
+                c.document_id,
+                c.sop_name,
+                c.version,
+                c.section_heading,
+                c.page_number,
+                preview,
+            )
+
+    return chunks

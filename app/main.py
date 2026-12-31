@@ -1,4 +1,6 @@
 import json
+import logging
+import time
 from datetime import date
 from pathlib import Path
 from typing import Literal, Optional
@@ -8,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.db import get_connection, verify_pgvector
+from app.logging_config import setup_logging
 from app.schemas import (
     ApproveResponse,
     AskRequest,
@@ -37,10 +40,13 @@ from app.services.auth import (
     verify_password,
 )
 from app.services.embeddings import embed_documents
-from app.services.generation import generate_answer
+from app.services.generation import check_ambiguous_question, contextualize_question, generate_answer
 from app.services.ingestion import ingest_document
 from app.services.parser import parse_document
 from app.services.retrieval import retrieve_relevant_chunks
+
+setup_logging()
+logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="SOP Assistant RAG API",
@@ -157,10 +163,57 @@ def _generate_title(question: str) -> str:
 @app.post("/api/ask", response_model=AskResponse)
 def api_ask(payload: AskRequest, user: dict = Depends(require_authenticated_user)):
     """Embed the question, retrieve relevant current SOP chunks, and generate a cited answer."""
+    req_start = time.perf_counter()
+    logger.info(
+        "=== /api/ask START | user_id=%s | conversation_id=%s | question=%r ===",
+        user["id"],
+        payload.conversation_id,
+        payload.question,
+    )
     try:
-        chunks = retrieve_relevant_chunks(payload.question)
-        answer, refused, citations, chunk_ids = generate_answer(
-            payload.question, chunks
+        history: list[dict[str, str]] = []
+        if payload.conversation_id is not None:
+            with get_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT role, content
+                        FROM messages
+                        WHERE conversation_id = %s
+                        ORDER BY id DESC
+                        LIMIT 6;
+                        """,
+                        (payload.conversation_id,),
+                    )
+                    rows = cur.fetchall()
+                    history = [
+                        {"role": r["role"], "content": r["content"]}
+                        for r in reversed(rows)
+                    ]
+
+        clarification = check_ambiguous_question(payload.question, history)
+        if clarification is not None:
+            chunks = []
+            answer = clarification
+            refused = False
+            citations = []
+            chunk_ids = []
+            response_type = "clarification"
+        else:
+            retrieval_query = contextualize_question(payload.question, history)
+            chunks = retrieve_relevant_chunks(retrieval_query)
+            answer, refused, citations, chunk_ids = generate_answer(
+                payload.question, chunks, history=history
+            )
+            response_type = "insufficient_info" if refused else "answer"
+        elapsed_ms = (time.perf_counter() - req_start) * 1000
+        logger.info(
+            "=== /api/ask END | elapsed=%.1fms | retrieved=%d | refused=%s | citations=%d | chunk_ids=%s ===",
+            elapsed_ms,
+            len(chunks),
+            refused,
+            len(citations),
+            chunk_ids,
         )
 
         citations_dicts = [
@@ -235,6 +288,7 @@ def api_ask(payload: AskRequest, user: dict = Depends(require_authenticated_user
             question=payload.question,
             answer=answer,
             refused=refused,
+            response_type=response_type,
             citations=citations,
             chunk_ids=chunk_ids,
             retrieved_chunks=chunks,
@@ -622,14 +676,48 @@ def api_get_conversation(
             )
             msg_rows = cur.fetchall()
 
+            missing_chunk_ids: set[int] = set()
+            for m in msg_rows:
+                for c in m["citations_json"] or []:
+                    if not c.get("passage") and c.get("chunk_id"):
+                        missing_chunk_ids.add(int(c["chunk_id"]))
+
+            chunk_passage_map: dict[int, str] = {}
+            if missing_chunk_ids:
+                cur.execute(
+                    "SELECT id, content FROM chunks WHERE id = ANY(%s);",
+                    (list(missing_chunk_ids),),
+                )
+                chunk_passage_map = {
+                    row["id"]: row["content"] for row in cur.fetchall()
+                }
+
+    def _hydrate_citations(raw_citations: list[dict] | None) -> list[dict]:
+        hydrated = []
+        for c in raw_citations or []:
+            item = dict(c)
+            if not item.get("passage") and item.get("chunk_id"):
+                item["passage"] = chunk_passage_map.get(int(item["chunk_id"]), "")
+            hydrated.append(item)
+        return hydrated
+
     messages = [
         MessageOut(
             id=m["id"],
             conversation_id=m["conversation_id"],
             role=m["role"],
             content=m["content"],
-            citations=m["citations_json"] or [],
+            citations=[] if (m["role"] == "assistant" and not m["refused"] and not (m["citations_json"] or [])) else _hydrate_citations(m["citations_json"]),
             refused=m["refused"],
+            response_type=(
+                "insufficient_info"
+                if m["refused"]
+                else (
+                    "clarification"
+                    if (m["role"] == "assistant" and not (m["citations_json"] or []))
+                    else "answer"
+                )
+            ),
             question_id=m["question_id"],
             created_at=m["created_at"],
         )

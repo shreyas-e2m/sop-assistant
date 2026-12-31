@@ -6,6 +6,8 @@ import {
   AlertTriangle,
   Check,
   FileText,
+  HelpCircle,
+  Info,
   Loader2,
   Menu,
   MessageSquarePlus,
@@ -369,25 +371,43 @@ export default function EmployeeChatPage() {
           )}
 
           <div className="mx-auto flex max-w-3xl flex-col gap-4">
-            {messages.map((msg) => (
+            {messages.map((msg) => {
+              const rType = msg.responseType ?? (msg.notFound ? "insufficient_info" : "answer");
+              const isBlueCard = rType === "insufficient_info" || rType === "clarification";
+              const isErrorCard = rType === "error";
+              return (
               <div key={msg.id} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
                 <article
-                  className={`max-w-[min(100%,42rem)] rounded-2xl px-4 py-3 ${
+                  className={`max-w-[min(100%,42rem)] rounded-2xl px-4 py-3 transition ${
                     msg.role === "user"
                       ? "bg-gradient-to-br from-[#2F6BFF] to-[#5A4CF5] text-white shadow-[0_10px_30px_rgba(47,107,255,0.22)]"
-                      : msg.notFound
-                        ? "border border-[#FBBF24]/30 bg-[#241C12] text-[#F4F4F5]"
-                        : "border border-white/10 bg-[#1D1D1D] text-[#F4F4F5]"
+                      : isErrorCard
+                        ? "border border-[#7F1D1D] bg-[#2B1418] text-[#FEE2E2]"
+                        : isBlueCard
+                          ? "border border-[#344B70] bg-[#172235] text-[#F1F5FC]"
+                          : "border border-[#303030] bg-[#1D1D1D] text-[#F4F4F5]"
                   }`}
                 >
-                  <div className={`mb-1 text-[11px] font-medium uppercase tracking-[0.14em] ${msg.role === "user" ? "text-white/80" : "text-[#A1A1AA]"}`}>
+                  <div className={`mb-1 text-[11px] font-medium uppercase tracking-[0.14em] ${msg.role === "user" ? "text-white/80" : isErrorCard ? "text-[#FCA5A5]/80" : isBlueCard ? "text-[#AAB8CC]" : "text-[#A1A1AA]"}`}>
                     {msg.role === "user" ? "You" : "SOP Assistant"}
                     {msg.timestamp ? ` · ${msg.timestamp}` : ""}
                   </div>
-                  {msg.notFound && msg.role === "assistant" && (
-                    <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-[#FDE68A]">
-                      <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                  {msg.role === "assistant" && rType === "insufficient_info" && (
+                    <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-[#A9C8FF]">
+                      <Info className="h-3.5 w-3.5" aria-hidden="true" />
                       Insufficient SOP information
+                    </div>
+                  )}
+                  {msg.role === "assistant" && rType === "clarification" && (
+                    <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-[#A9C8FF]">
+                      <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                      Clarification needed
+                    </div>
+                  )}
+                  {msg.role === "assistant" && rType === "error" && (
+                    <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-[#FCA5A5]">
+                      <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                      System error
                     </div>
                   )}
                   {msg.role === "user" ? (
@@ -396,8 +416,8 @@ export default function EmployeeChatPage() {
                     <FormattedText text={msg.content} />
                   )}
 
-                  {msg.citations && msg.citations.length > 0 && (
-                    <div className="mt-3 border-t border-white/10 pt-3">
+                  {rType !== "clarification" && msg.citations && msg.citations.length > 0 && (
+                    <div className={`mt-3 border-t pt-3 ${isBlueCard ? "border-[#2D405C]" : "border-white/10"}`}>
                       <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#C6C6D0]">
                         Sources ({msg.citations.length})
                       </div>
@@ -434,7 +454,7 @@ export default function EmployeeChatPage() {
                   )}
 
                   {msg.role === "assistant" && msg.questionId && (
-                    <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-[#C6C6D0]">
+                    <div className={`mt-3 flex flex-wrap items-center gap-2 text-xs ${isBlueCard ? "border-t border-[#2D405C] pt-3 text-[#AAB8CC]" : "text-[#C6C6D0]"}`}>
                       <span>Was this useful?</span>
                       <button
                         type="button"
@@ -467,7 +487,8 @@ export default function EmployeeChatPage() {
                   )}
                 </article>
               </div>
-            ))}
+              );
+            })}
 
             {asking && (
               <div className="flex items-center gap-2 text-sm text-[#C6C6D0]" role="status">

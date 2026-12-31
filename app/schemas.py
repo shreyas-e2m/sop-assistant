@@ -34,6 +34,7 @@ class Citation(BaseModel):
     document_id: int
     chunk_id: int
     page_number: Optional[int] = None
+    passage: Optional[str] = None
 
 
 class AskRequest(BaseModel):
@@ -46,6 +47,7 @@ class AskResponse(BaseModel):
     question: str
     answer: str
     refused: bool
+    response_type: Literal["answer", "insufficient_info", "clarification", "error"] = "answer"
     citations: list[Citation]
     chunk_ids: list[int]
     retrieved_chunks: list[RetrievedChunk]
@@ -142,6 +144,7 @@ class MessageOut(BaseModel):
     content: str
     citations: list[Citation] = []
     refused: bool = False
+    response_type: Literal["answer", "insufficient_info", "clarification", "error"] = "answer"
     question_id: Optional[int] = None
     created_at: datetime
 

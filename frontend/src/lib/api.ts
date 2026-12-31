@@ -57,6 +57,7 @@ export interface ApiCitation {
   document_id: number;
   chunk_id: number;
   page_number: number | null;
+  passage?: string | null;
 }
 
 export interface ApiAskResponse {
@@ -64,6 +65,7 @@ export interface ApiAskResponse {
   question: string;
   answer: string;
   refused: boolean;
+  response_type?: "answer" | "insufficient_info" | "clarification" | "error";
   citations: ApiCitation[];
   chunk_ids: number[];
   retrieved_chunks: ApiRetrievedChunk[];
@@ -222,6 +224,7 @@ export interface ApiMessageOut {
   content: string;
   citations: ApiCitation[];
   refused: boolean;
+  response_type?: "answer" | "insufficient_info" | "clarification" | "error";
   question_id: number | null;
   created_at: string;
 }
