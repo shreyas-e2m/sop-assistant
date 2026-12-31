@@ -1,13 +1,19 @@
 import type { Metadata } from "next";
+import { Inter_Tight } from "next/font/google";
 import "./globals.css";
 import { AuthProvider } from "@/context/AuthContext";
 import { SOPProvider } from "@/context/SOPContext";
 import { Navbar } from "@/components/Navbar";
 
+const interTight = Inter_Tight({
+  subsets: ["latin"],
+  display: "swap",
+});
+
 export const metadata: Metadata = {
-  title: "SOP Assistant with Citations — Frontend POC",
+  title: "SOP Assistant",
   description:
-    "Interactive frontend-only prototype demonstrating SOP ingestion, version management, grounded Q&A with citations, and planned production architecture.",
+    "Ask questions about approved company SOPs and manage document versions, citations, and feedback.",
 };
 
 export default function RootLayout({
@@ -16,14 +22,23 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en">
-      <body className="min-h-screen bg-slate-50 font-sans text-slate-900 antialiased">
+    <html lang="en" className={interTight.className}>
+      <body className="min-h-dvh bg-[#0E0E0E] text-[#F4F4F5] antialiased">
+        <div className="iris-atmosphere" aria-hidden="true" />
         <AuthProvider>
           <SOPProvider>
-            <Navbar />
-            <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-              {children}
-            </main>
+            <div className="relative flex min-h-dvh flex-col">
+              <a
+                href="#main"
+                className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-[#151515] focus:px-3 focus:py-2"
+              >
+                Skip to content
+              </a>
+              <Navbar />
+              <main id="main" className="relative flex min-h-0 flex-1 flex-col">
+                {children}
+              </main>
+            </div>
           </SOPProvider>
         </AuthProvider>
       </body>

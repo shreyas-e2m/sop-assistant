@@ -3,7 +3,7 @@
 .env.*
 !.env.example
 !.env.*.example
-
+.cursor/
 
 node_modules/
 .next/

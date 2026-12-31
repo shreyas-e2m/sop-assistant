@@ -1,96 +1,78 @@
-
 import Link from "next/link";
-import {
-  ArrowRight,
-  FileText,
-  MessageSquareText,
-  ShieldCheck,
-} from "lucide-react";
+import { ArrowRight, FileText, MessageSquareText, ShieldCheck } from "lucide-react";
+import { GlassOrb } from "@/components/GlassOrb";
+import { panelClass, primaryBtn, quietBtn } from "@/components/styles";
 
 const CARDS = [
-  {
-    href: "/admin",
-    title: "Admin Dashboard",
-    description:
-      "Upload PDF or Markdown SOPs, manage document versions, monitor ingestion, and re-index documents.",
-    icon: FileText,
-    cta: "Open Admin Dashboard",
-    accent: "bg-indigo-50 text-indigo-700",
-  },
   {
     href: "/chat",
     title: "Employee Chat",
     description:
-      "Ask questions about company SOPs, get grounded answers with clickable citations, view source passages, and submit feedback.",
+      "Ask questions about company SOPs, get grounded answers with citations, inspect source passages, and leave feedback.",
     icon: MessageSquareText,
-    cta: "Start Chatting",
-    accent: "bg-emerald-50 text-emerald-700",
+    cta: "Start chatting",
+  },
+  {
+    href: "/admin",
+    title: "Admin Dashboard",
+    description:
+      "Upload PDF or Markdown SOPs, manage versions, approve drafts, re-index documents, and review indexed chunks.",
+    icon: FileText,
+    cta: "Open admin",
   },
 ];
 
 export default function HomePage() {
   return (
-    <div className="space-y-10 py-6">
-      <div className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm sm:p-12">
-        <div className="inline-flex items-center gap-2 rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700">
-          <ShieldCheck className="h-3.5 w-3.5" />
-          SOP Management & Assistant
+    <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col justify-center px-4 py-10 sm:px-6 sm:py-16">
+      <section className={`${panelClass} overflow-hidden px-6 py-8 sm:px-10 sm:py-12`}>
+        <div className="grid items-center gap-10 lg:grid-cols-[1.3fr_0.7fr]">
+          <div>
+            <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-xs font-semibold text-[#C9D4FF]">
+              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+              Approved SOP answers
+            </div>
+            <h1 className="mt-5 max-w-xl text-4xl font-semibold tracking-tight text-[#F7F7F8] sm:text-5xl">
+              Find the procedure. Keep the source.
+            </h1>
+            <p className="mt-4 max-w-xl text-base leading-relaxed text-[#C6C6D0]">
+              SOP Assistant helps employees get answers from current approved
+              procedures and gives administrators a clear place to upload,
+              version, and approve those documents.
+            </p>
+            <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+              <Link href="/chat" className={primaryBtn}>
+                Try Employee Chat
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </Link>
+              <Link href="/admin" className={quietBtn}>
+                Manage SOPs
+              </Link>
+            </div>
+          </div>
+          <div className="flex justify-center lg:justify-end">
+            <GlassOrb />
+          </div>
         </div>
+      </section>
 
-        <h1 className="mt-4 text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">
-          SOP Assistant with Citations
-        </h1>
-
-        <p className="mt-3 max-w-2xl text-base leading-relaxed text-slate-600">
-          An AI-powered assistant that helps employees find accurate answers
-          from company Standard Operating Procedures. Manage SOP documents,
-          track versions, ask questions, and get answers with source citations.
-        </p>
-
-        <div className="mt-6 flex flex-wrap gap-3">
-          <Link
-            href="/chat"
-            className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700"
-          >
-            Try Employee Chat
-            <ArrowRight className="h-4 w-4" />
-          </Link>
-
-          <Link
-            href="/admin"
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
-          >
-            Manage SOPs in Admin
-          </Link>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-        {CARDS.map(({ href, title, description, icon: Icon, cta, accent }) => (
+      <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2">
+        {CARDS.map(({ href, title, description, icon: Icon, cta }) => (
           <Link
             key={href}
             href={href}
-            className="group flex min-h-64 flex-col justify-between rounded-xl border border-slate-200 bg-white p-6 shadow-sm transition hover:border-indigo-300 hover:shadow-md sm:p-8"
+            className={`${panelClass} group flex min-h-56 flex-col justify-between p-6 transition duration-200 hover:border-[#7C97FF]/50 motion-reduce:transition-none sm:p-8`}
           >
             <div>
-              <div
-                className={`inline-flex h-10 w-10 items-center justify-center rounded-lg ${accent}`}
-              >
-                <Icon className="h-5 w-5" />
+              <div className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-white/10 bg-gradient-to-br from-[#2F6BFF]/20 to-[#5A4CF5]/20 text-[#D6DEFF]">
+                <Icon className="h-5 w-5" aria-hidden="true" />
               </div>
-
-              <h2 className="mt-4 text-lg font-semibold text-slate-900">
-                {title}
-              </h2>
-
-              <p className="mt-2 text-sm leading-relaxed text-slate-600">
-                {description}
-              </p>
+              <h2 className="mt-5 text-lg font-semibold text-[#F4F4F5]">{title}</h2>
+              <p className="mt-2 max-w-md text-sm leading-relaxed text-[#C6C6D0]">{description}</p>
             </div>
-
-            <div className="mt-6 inline-flex items-center gap-1.5 text-sm font-semibold text-indigo-600 group-hover:text-indigo-700">
+            <div className="mt-6 inline-flex items-center gap-1.5 text-sm font-semibold text-[#C9D4FF]">
               {cta}
-              <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+              <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5 motion-reduce:transition-none" aria-hidden="true" />
             </div>
           </Link>
         ))}
