@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { BookOpenCheck, KeyRound, Loader2, ShieldCheck, UserCheck } from "lucide-react";
+import { KeyRound, Loader2, ShieldCheck, UserCheck } from "lucide-react";
+import { GlassOrb } from "@/components/GlassOrb";
+import { fieldClass, panelClass, primaryBtn, quietBtn } from "@/components/styles";
 import { useAuth } from "@/context/AuthContext";
 
 const DEMO_ADMIN = {
@@ -24,12 +26,17 @@ export default function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showDemoOptions, setShowDemoOptions] = useState(false);
+  const errorRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!loadingAuth && user) {
       router.replace(user.role === "admin" ? "/admin" : "/chat");
     }
   }, [user, loadingAuth, router]);
+
+  useEffect(() => {
+    if (error) errorRef.current?.focus();
+  }, [error]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -53,93 +60,94 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="mx-auto flex min-h-[75vh] max-w-md flex-col justify-center">
-      <div className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
-        <div className="mb-6 flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
-            <BookOpenCheck className="h-5 w-5" />
-          </div>
-          <div>
-            <h1 className="text-xl font-bold text-slate-900">Sign in to SOP Assistant</h1>
-            <p className="text-xs text-slate-500">
-              Access SOP management or Employee Chat
-            </p>
-          </div>
+    <div className="relative mx-auto flex w-full max-w-5xl flex-1 items-center px-4 py-10 sm:px-6">
+      <div className="pointer-events-none absolute left-6 top-10 hidden opacity-80 lg:block" aria-hidden="true">
+        <GlassOrb />
+      </div>
+      <div className={`${panelClass} relative ml-auto w-full max-w-md p-6 sm:p-8`}>
+        <div className="mb-6 flex items-center gap-3 lg:hidden">
+          <span className="iris-orb !h-11 !w-11" aria-hidden="true" />
         </div>
+        <h1 className="text-2xl font-semibold tracking-tight text-[#F7F7F8]">Sign in</h1>
+        <p className="mt-1 text-sm text-[#C6C6D0]">
+          Use your admin or employee account to continue.
+        </p>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={(e) => void handleSubmit(e)} className="mt-6 space-y-4" noValidate={false}>
           <div>
-            <label htmlFor="email" className="mb-1 block text-xs font-medium text-slate-700">
+            <label htmlFor="email" className="mb-1.5 block text-xs font-medium text-[#D4D4DC]">
               Email
             </label>
             <input
               id="email"
               type="email"
+              autoComplete="username"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@company.com"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? "login-error" : undefined}
+              className={fieldClass}
             />
           </div>
 
           <div>
-            <label htmlFor="password" className="mb-1 block text-xs font-medium text-slate-700">
+            <label htmlFor="password" className="mb-1.5 block text-xs font-medium text-[#D4D4DC]">
               Password
             </label>
             <input
               id="password"
               type="password"
+              autoComplete="current-password"
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Enter your password"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? "login-error" : undefined}
+              className={fieldClass}
             />
           </div>
 
           {error && (
-            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+            <div
+              id="login-error"
+              ref={errorRef}
+              tabIndex={-1}
+              role="alert"
+              className="rounded-xl border border-[#FB7185]/40 bg-[#2A1519] px-3 py-2 text-sm text-[#FECDD3]"
+            >
               {error}
             </div>
           )}
 
-          <button
-            type="submit"
-            disabled={submitting}
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-indigo-700 disabled:opacity-60"
-          >
-            {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-            {submitting ? "Signing in..." : "Sign In"}
+          <button type="submit" disabled={submitting} className={`${primaryBtn} w-full`}>
+            {submitting && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />}
+            {submitting ? "Signing in..." : "Sign in"}
           </button>
         </form>
 
-        <div className="mt-6 border-t border-slate-200 pt-5">
+        <div className="mt-6 border-t border-white/10 pt-5">
           <button
             type="button"
-            onClick={() => setShowDemoOptions((v) => !v)}
-            className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100"
+            aria-expanded={showDemoOptions}
+            aria-controls="demo-credentials"
+            onClick={() => setShowDemoOptions((value) => !value)}
+            className={`${quietBtn} w-full`}
           >
-            <KeyRound className="h-3.5 w-3.5 text-indigo-600" />
-            Demo Credentials
+            <KeyRound className="h-3.5 w-3.5 text-[#C9D4FF]" aria-hidden="true" />
+            Demo credentials
           </button>
 
           {showDemoOptions && (
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => fillDemo("admin")}
-                className="flex items-center justify-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
-              >
-                <ShieldCheck className="h-3.5 w-3.5" />
+            <div id="demo-credentials" className="mt-3 grid grid-cols-2 gap-2">
+              <button type="button" onClick={() => fillDemo("admin")} className={quietBtn}>
+                <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
                 Admin
               </button>
-              <button
-                type="button"
-                onClick={() => fillDemo("employee")}
-                className="flex items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700 hover:bg-emerald-100"
-              >
-                <UserCheck className="h-3.5 w-3.5" />
+              <button type="button" onClick={() => fillDemo("employee")} className={quietBtn}>
+                <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
                 Employee
               </button>
             </div>

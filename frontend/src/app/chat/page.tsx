@@ -4,11 +4,10 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
-  BookOpen,
-  Bot,
   Check,
   FileText,
   Loader2,
+  Menu,
   MessageSquarePlus,
   MessageSquareText,
   Pencil,
@@ -16,9 +15,11 @@ import {
   ThumbsDown,
   ThumbsUp,
   Trash2,
-  User,
   X,
 } from "lucide-react";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { GlassOrb } from "@/components/GlassOrb";
+import { fieldClass, panelClass, primaryBtn, quietBtn } from "@/components/styles";
 import { useAuth } from "@/context/AuthContext";
 import { useSOP } from "@/context/SOPContext";
 import { Citation } from "@/types/sop";
@@ -26,15 +27,15 @@ import { Citation } from "@/types/sop";
 function FormattedText({ text }: { text: string }) {
   const lines = text.split("\n");
   return (
-    <div className="space-y-2 text-sm leading-relaxed">
+    <div className="space-y-2 text-sm leading-relaxed text-[#F4F4F5]">
       {lines.map((line, i) => {
         if (!line.trim()) return null;
         const parts = line.split(/(\*\*[^*]+\*\*)/g);
         return (
-          <p key={i} className={line.startsWith("-") ? "pl-3" : ""}>
+          <p key={i} className={line.trimStart().startsWith("-") ? "pl-3" : ""}>
             {parts.map((part, idx) =>
               part.startsWith("**") && part.endsWith("**") ? (
-                <strong key={idx} className="font-semibold text-slate-900">
+                <strong key={idx} className="font-semibold text-white">
                   {part.slice(2, -2)}
                 </strong>
               ) : (
@@ -54,6 +55,12 @@ const SAMPLE_PROMPTS = [
   "What is our office pet policy?",
 ];
 
+function formatWhen(iso: string) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
 export default function EmployeeChatPage() {
   const router = useRouter();
   const { user, loadingAuth } = useAuth();
@@ -61,6 +68,7 @@ export default function EmployeeChatPage() {
     messages,
     sendQuestion,
     asking,
+    chatError,
     submitFeedback,
     conversations,
     activeConversationId,
@@ -74,7 +82,11 @@ export default function EmployeeChatPage() {
   const [activeCitation, setActiveCitation] = useState<Citation | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
+  const [deletingChat, setDeletingChat] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     if (!loadingAuth && !user) {
@@ -83,15 +95,18 @@ export default function EmployeeChatPage() {
   }, [user, loadingAuth, router]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    bottomRef.current?.scrollIntoView({
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    });
   }, [messages, asking]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!input.trim() || asking) return;
-    const q = input;
+    const question = input;
     setInput("");
-    await sendQuestion(q);
+    await sendQuestion(question);
+    inputRef.current?.focus();
   };
 
   const handleSaveRename = async (id: number) => {
@@ -100,36 +115,123 @@ export default function EmployeeChatPage() {
     setEditingId(null);
   };
 
+  const handleConfirmDelete = async () => {
+    if (pendingDeleteId == null) return;
+    setDeletingChat(true);
+    try {
+      await deleteConv(pendingDeleteId);
+      setPendingDeleteId(null);
+    } finally {
+      setDeletingChat(false);
+    }
+  };
+
+  const pendingConversation = conversations.find((conversation) => conversation.id === pendingDeleteId);
+
   if (loadingAuth || !user) {
     return (
-      <div className="flex min-h-[50vh] items-center justify-center text-sm text-slate-500">
-        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+      <div className="flex flex-1 items-center justify-center text-sm text-[#C6C6D0]" role="status">
+        <Loader2 className="mr-2 h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
         Loading chat...
       </div>
     );
   }
 
+  const showWelcome = messages.length === 0 && !asking;
+  const activeTitle =
+    conversations.find((conversation) => conversation.id === activeConversationId)?.title ||
+    "New conversation";
+
+  const composer = (
+    <form
+      onSubmit={(e) => void handleSubmit(e)}
+      className={`flex items-end gap-2 ${showWelcome ? "" : "border-t border-white/10 p-3 sm:p-4"}`}
+    >
+      <label htmlFor="sop-question" className="sr-only">
+        Ask a question about company SOPs
+      </label>
+      <textarea
+        id="sop-question"
+        ref={inputRef}
+        rows={showWelcome ? 3 : 1}
+        value={input}
+        onChange={(e) => setInput(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            e.currentTarget.form?.requestSubmit();
+          }
+        }}
+        placeholder="Ask about a process, owner, timeline, or exception..."
+        disabled={asking}
+        className={`${fieldClass} max-h-40 min-h-12 resize-none py-3`}
+      />
+      <button
+        type="submit"
+        disabled={asking || !input.trim()}
+        className={`${primaryBtn} shrink-0 px-3 sm:px-4`}
+        aria-label="Send question"
+      >
+        {asking ? (
+          <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+        ) : (
+          <Send className="h-4 w-4" aria-hidden="true" />
+        )}
+        <span className="hidden sm:inline">{asking ? "Asking" : "Send"}</span>
+      </button>
+    </form>
+  );
+
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-4">
-      {/* Conversation History Sidebar */}
-      <aside className="flex h-[75vh] flex-col rounded-2xl border border-slate-200 bg-white shadow-xs">
-        <div className="border-b border-slate-200 p-3">
+    <div className="flex h-[calc(100dvh-4rem)] min-h-0 gap-3 overflow-hidden p-3">
+      {historyOpen && (
+        <button
+          type="button"
+          className="fixed inset-0 z-30 bg-black/60 lg:hidden"
+          aria-label="Close conversation history"
+          onClick={() => setHistoryOpen(false)}
+        />
+      )}
+
+      <aside
+        className={`${panelClass} fixed inset-y-20 left-3 z-40 flex w-[min(20rem,calc(100vw-1.5rem))] min-h-0 flex-col transition-transform duration-200 motion-reduce:transition-none lg:static lg:inset-auto lg:z-auto lg:w-80 lg:translate-x-0 ${
+          historyOpen ? "translate-x-0" : "-translate-x-[120%] lg:translate-x-0"
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2 border-b border-white/10 p-3">
           <button
             type="button"
-            onClick={startNewChat}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700"
+            onClick={() => {
+              startNewChat();
+              setActiveCitation(null);
+              setHistoryOpen(false);
+            }}
+            className={`${primaryBtn} flex-1`}
           >
-            <MessageSquarePlus className="h-4 w-4" />
-            New Chat
+            <MessageSquarePlus className="h-4 w-4" aria-hidden="true" />
+            New chat
+          </button>
+          <button
+            type="button"
+            className={`${quietBtn} px-3 lg:hidden`}
+            aria-label="Close conversation history"
+            onClick={() => setHistoryOpen(false)}
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
-        <div className="flex-1 space-y-1 overflow-y-auto p-2">
+        <div className="flex-1 space-y-1 overflow-y-auto p-2" aria-label="Recent conversations">
           {loadingConversations && conversations.length === 0 ? (
-            <div className="p-4 text-center text-xs text-slate-400">Loading history...</div>
+            <div className="p-4 text-center text-xs text-[#B7B7C2]" role="status">
+              Loading history...
+            </div>
           ) : conversations.length === 0 ? (
-            <div className="p-4 text-center text-xs text-slate-400">
-              No previous conversations yet.
+            <div className="px-3 py-8 text-center">
+              <p className="text-sm font-medium text-[#F4F4F5]">No conversations yet</p>
+              <p className="mt-1 text-xs leading-relaxed text-[#B7B7C2]">
+                A new chat is saved after you ask your first question.
+              </p>
             </div>
           ) : (
             conversations.map((conv) => {
@@ -138,15 +240,17 @@ export default function EmployeeChatPage() {
               return (
                 <div
                   key={conv.id}
-                  className={`group flex items-center justify-between gap-1 rounded-lg px-2.5 py-2 text-xs transition-colors ${
-                    isActive
-                      ? "bg-indigo-50 text-indigo-700 font-medium"
-                      : "text-slate-700 hover:bg-slate-100"
+                  className={`group rounded-xl px-2 py-1.5 ${
+                    isActive ? "bg-white/[0.08] text-white" : "text-[#D4D4DC] hover:bg-white/[0.04]"
                   }`}
                 >
                   {isEditing ? (
-                    <div className="flex flex-1 items-center gap-1">
+                    <div className="flex items-center gap-1">
+                      <label className="sr-only" htmlFor={`rename-${conv.id}`}>
+                        Conversation title
+                      </label>
                       <input
+                        id={`rename-${conv.id}`}
                         type="text"
                         value={editingTitle}
                         onChange={(e) => setEditingTitle(e.target.value)}
@@ -155,49 +259,57 @@ export default function EmployeeChatPage() {
                           if (e.key === "Escape") setEditingId(null);
                         }}
                         autoFocus
-                        className="w-full rounded border border-indigo-300 bg-white px-1.5 py-0.5 text-xs text-slate-900 outline-none"
+                        className={`${fieldClass} py-1.5`}
                       />
                       <button
                         type="button"
                         onClick={() => void handleSaveRename(conv.id)}
-                        className="rounded p-1 text-emerald-600 hover:bg-emerald-50"
-                        title="Save"
+                        className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-[#86EFAC] hover:bg-white/[0.06]"
+                        aria-label="Save title"
                       >
-                        <Check className="h-3.5 w-3.5" />
+                        <Check className="h-4 w-4" aria-hidden="true" />
                       </button>
                     </div>
                   ) : (
-                    <>
+                    <div className="flex items-center gap-1">
                       <button
                         type="button"
-                        onClick={() => void selectConversation(conv.id)}
-                        className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                        onClick={() => {
+                          void selectConversation(conv.id);
+                          setActiveCitation(null);
+                          setHistoryOpen(false);
+                        }}
+                        aria-current={isActive ? "true" : undefined}
+                        className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-1 text-left"
                       >
-                        <MessageSquareText className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                        <span className="truncate">{conv.title}</span>
+                        <MessageSquareText className="h-4 w-4 shrink-0 text-[#A9B8FF]" aria-hidden="true" />
+                        <span className="min-w-0">
+                          <span className="block truncate text-sm">{conv.title}</span>
+                          <span className="block text-[11px] text-[#A1A1AA]">{formatWhen(conv.updated_at)}</span>
+                        </span>
                       </button>
-                      <div className="flex shrink-0 items-center gap-0.5 opacity-0 group-hover:opacity-100">
+                      <div className="flex shrink-0">
                         <button
                           type="button"
                           onClick={() => {
                             setEditingId(conv.id);
                             setEditingTitle(conv.title);
                           }}
-                          className="rounded p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700"
-                          title="Rename"
+                          className="inline-flex h-11 w-10 items-center justify-center rounded-lg text-[#C6C6D0] hover:bg-white/[0.06] hover:text-white"
+                          aria-label={`Rename ${conv.title}`}
                         >
-                          <Pencil className="h-3 w-3" />
+                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
                         <button
                           type="button"
-                          onClick={() => void deleteConv(conv.id)}
-                          className="rounded p-1 text-slate-400 hover:bg-rose-100 hover:text-rose-600"
-                          title="Delete"
+                          onClick={() => setPendingDeleteId(conv.id)}
+                          className="inline-flex h-11 w-10 items-center justify-center rounded-lg text-[#C6C6D0] hover:bg-[#2A1519] hover:text-[#FECDD3]"
+                          aria-label={`Delete ${conv.title}`}
                         >
-                          <Trash2 className="h-3 w-3" />
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
                       </div>
-                    </>
+                    </div>
                   )}
                 </div>
               );
@@ -206,217 +318,249 @@ export default function EmployeeChatPage() {
         </div>
       </aside>
 
-      {/* Main Chat Area */}
-      <div className="flex h-[75vh] flex-col rounded-2xl border border-slate-200 bg-white shadow-xs lg:col-span-2">
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-white">
-              <Bot className="h-4 w-4" />
-            </div>
-            <div>
-              <h1 className="text-sm font-semibold text-slate-900">
-                Employee SOP Assistant
-              </h1>
-              <p className="text-xs text-slate-500">
-                Answers strictly from current approved SOPs with citations
-              </p>
-            </div>
+      <section className={`${panelClass} flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden`}>
+        <div className="flex items-center gap-3 border-b border-white/10 px-3 py-3 sm:px-5">
+          <button
+            type="button"
+            className={`${quietBtn} px-3 lg:hidden`}
+            aria-label="Open conversation history"
+            aria-expanded={historyOpen}
+            onClick={() => setHistoryOpen(true)}
+          >
+            <Menu className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <div className="min-w-0">
+            <h1 className="truncate text-sm font-semibold text-[#F7F7F8]">{activeTitle}</h1>
+            <p className="truncate text-xs text-[#B7B7C2]">Answers from current approved SOPs</p>
           </div>
         </div>
 
-        {/* Messages */}
-        <div className="flex-1 space-y-4 overflow-y-auto p-5">
-          {messages.length === 0 && (
-            <div className="flex h-full flex-col items-center justify-center text-center">
-              <BookOpen className="h-10 w-10 text-indigo-300" />
-              <h2 className="mt-3 text-base font-semibold text-slate-800">
-                Ask a question about company SOPs
+        <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-6" aria-busy={asking}>
+          {chatError && (
+            <div role="alert" className="mb-4 rounded-xl border border-[#FB7185]/40 bg-[#2A1519] px-3 py-2 text-sm text-[#FECDD3]">
+              {chatError}
+            </div>
+          )}
+
+          {showWelcome && (
+            <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center text-center">
+              <GlassOrb className="scale-90 sm:scale-100" />
+              <h2 className="mt-6 text-3xl font-semibold tracking-tight text-[#F7F7F8] sm:text-4xl">
+                What do you need from the SOP?
               </h2>
-              <p className="mt-1 max-w-md text-xs text-slate-500">
-                The assistant retrieves relevant sections from current approved
-                SOPs using pgvector and cites every source.
+              <p className="mt-3 max-w-md text-sm leading-relaxed text-[#C6C6D0]">
+                Ask in everyday language. Answers stay tied to the approved document, version, and section.
               </p>
+              <div className="mt-6 w-full text-left">{composer}</div>
               <div className="mt-4 flex flex-wrap justify-center gap-2">
-                {SAMPLE_PROMPTS.map((q) => (
+                {SAMPLE_PROMPTS.map((prompt) => (
                   <button
-                    key={q}
-                    onClick={() => void sendQuestion(q)}
-                    className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-indigo-50 hover:text-indigo-700"
+                    key={prompt}
+                    type="button"
+                    onClick={() => void sendQuestion(prompt)}
+                    disabled={asking}
+                    className="min-h-11 rounded-full border border-white/10 bg-white/[0.04] px-3 py-2 text-left text-xs font-medium text-[#E4E4EA] transition hover:border-[#7C97FF]/60 hover:bg-white/[0.07] disabled:opacity-50"
                   >
-                    {q}
+                    {prompt}
                   </button>
                 ))}
               </div>
             </div>
           )}
 
-          {messages.map((msg) => (
-            <div
-              key={msg.id}
-              className={`flex gap-3 ${msg.role === "user" ? "justify-end" : "justify-start"}`}
-            >
-              {msg.role === "assistant" && (
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-100 text-indigo-700">
-                  <Bot className="h-4 w-4" />
-                </div>
-              )}
-
-              <div
-                className={`max-w-[85%] rounded-2xl px-4 py-3 ${
-                  msg.role === "user"
-                    ? "bg-indigo-600 text-white"
-                    : msg.notFound
-                      ? "border border-amber-200 bg-amber-50 text-slate-800"
-                      : "border border-slate-200 bg-slate-50 text-slate-800"
-                }`}
-              >
-                {msg.notFound && (
-                  <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-amber-800">
-                    <AlertTriangle className="h-3.5 w-3.5" />
-                    Insufficient SOP Information
+          <div className="mx-auto flex max-w-3xl flex-col gap-4">
+            {messages.map((msg) => (
+              <div key={msg.id} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
+                <article
+                  className={`max-w-[min(100%,42rem)] rounded-2xl px-4 py-3 ${
+                    msg.role === "user"
+                      ? "bg-gradient-to-br from-[#2F6BFF] to-[#5A4CF5] text-white shadow-[0_10px_30px_rgba(47,107,255,0.22)]"
+                      : msg.notFound
+                        ? "border border-[#FBBF24]/30 bg-[#241C12] text-[#F4F4F5]"
+                        : "border border-white/10 bg-[#1D1D1D] text-[#F4F4F5]"
+                  }`}
+                >
+                  <div className={`mb-1 text-[11px] font-medium uppercase tracking-[0.14em] ${msg.role === "user" ? "text-white/80" : "text-[#A1A1AA]"}`}>
+                    {msg.role === "user" ? "You" : "SOP Assistant"}
+                    {msg.timestamp ? ` · ${msg.timestamp}` : ""}
                   </div>
-                )}
-
-                {msg.role === "user" ? (
-                  <p className="text-sm">{msg.content}</p>
-                ) : (
-                  <FormattedText text={msg.content} />
-                )}
-
-                {msg.citations && msg.citations.length > 0 && (
-                  <div className="mt-3 border-t border-slate-200/80 pt-2.5">
-                    <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                      Sources ({msg.citations.length})
+                  {msg.notFound && msg.role === "assistant" && (
+                    <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-[#FDE68A]">
+                      <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                      Insufficient SOP information
                     </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {msg.citations.map((cit) => (
-                        <button
-                          key={cit.id}
-                          onClick={() => setActiveCitation(cit)}
-                          className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-white px-2 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-50"
-                        >
-                          <FileText className="h-3 w-3" />
-                          {cit.documentName} {cit.version} · {cit.sectionHeading}
-                          {cit.pageNumber ? ` (p.${cit.pageNumber})` : ""}
-                        </button>
-                      ))}
+                  )}
+                  {msg.role === "user" ? (
+                    <p className="text-sm leading-relaxed">{msg.content}</p>
+                  ) : (
+                    <FormattedText text={msg.content} />
+                  )}
+
+                  {msg.citations && msg.citations.length > 0 && (
+                    <div className="mt-3 border-t border-white/10 pt-3">
+                      <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#C6C6D0]">
+                        Sources ({msg.citations.length})
+                      </div>
+                      <div className="flex flex-col gap-2">
+                        {msg.citations.map((cit) => {
+                          const selected = activeCitation?.id === cit.id;
+                          return (
+                            <button
+                              key={cit.id}
+                              type="button"
+                              onClick={() => setActiveCitation(cit)}
+                              aria-pressed={selected}
+                              className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-left transition ${
+                                selected
+                                  ? "border-[#7C97FF] bg-[#2F6BFF]/15"
+                                  : "border-white/10 bg-black/20 hover:border-[#7C97FF]/50"
+                              }`}
+                            >
+                              <FileText className="mt-0.5 h-4 w-4 shrink-0 text-[#C9D4FF]" aria-hidden="true" />
+                              <span className="min-w-0">
+                                <span className="block text-xs font-semibold text-[#F4F4F5]">
+                                  {cit.documentName} {cit.version}
+                                </span>
+                                <span className="block text-xs text-[#C6C6D0]">
+                                  {cit.sectionHeading}
+                                  {cit.pageNumber ? ` · Page ${cit.pageNumber}` : ""}
+                                </span>
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
 
-                {msg.role === "assistant" && msg.questionId && (
-                  <div className="mt-2.5 flex items-center gap-2 text-xs text-slate-500">
-                    <span>Helpful?</span>
-                    <button
-                      type="button"
-                      onClick={() => void submitFeedback(msg.id, msg.questionId!, "up")}
-                      className={`rounded-md border px-2 py-1 transition-colors ${
-                        msg.feedback === "up"
-                          ? "border-emerald-300 bg-emerald-100 text-emerald-700"
-                          : "border-transparent hover:bg-slate-200"
-                      }`}
-                      title="Thumbs up"
-                    >
-                      <ThumbsUp className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void submitFeedback(msg.id, msg.questionId!, "down")}
-                      className={`rounded-md border px-2 py-1 transition-colors ${
-                        msg.feedback === "down"
-                          ? "border-rose-300 bg-rose-100 text-rose-700"
-                          : "border-transparent hover:bg-slate-200"
-                      }`}
-                      title="Thumbs down"
-                    >
-                      <ThumbsDown className="h-3.5 w-3.5" />
-                    </button>
-                    {msg.feedback && (
-                      <span className="text-[11px] font-medium text-slate-600">
-                        Thanks for your feedback!
-                      </span>
-                    )}
-                  </div>
-                )}
+                  {msg.role === "assistant" && msg.questionId && (
+                    <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-[#C6C6D0]">
+                      <span>Was this useful?</span>
+                      <button
+                        type="button"
+                        onClick={() => void submitFeedback(msg.id, msg.questionId!, "up")}
+                        aria-pressed={msg.feedback === "up"}
+                        aria-label="Mark answer helpful"
+                        className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border ${
+                          msg.feedback === "up"
+                            ? "border-[#34D399]/50 bg-[#064E3B] text-[#A7F3D0]"
+                            : "border-white/10 hover:bg-white/[0.06]"
+                        }`}
+                      >
+                        <ThumbsUp className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void submitFeedback(msg.id, msg.questionId!, "down")}
+                        aria-pressed={msg.feedback === "down"}
+                        aria-label="Mark answer unhelpful"
+                        className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border ${
+                          msg.feedback === "down"
+                            ? "border-[#FB7185]/50 bg-[#4C0519] text-[#FECDD3]"
+                            : "border-white/10 hover:bg-white/[0.06]"
+                        }`}
+                      >
+                        <ThumbsDown className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                      {msg.feedback && <span className="text-[#E4E4EA]">Thanks for the feedback.</span>}
+                    </div>
+                  )}
+                </article>
               </div>
+            ))}
 
-              {msg.role === "user" && (
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-200 text-slate-700">
-                  <User className="h-4 w-4" />
-                </div>
-              )}
-            </div>
-          ))}
-
-          {asking && (
-            <div className="flex items-center gap-2 text-xs text-slate-500">
-              <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
-              Searching current SOPs and generating cited answer...
-            </div>
-          )}
-          <div ref={bottomRef} />
-        </div>
-
-        {/* Input */}
-        <form
-          onSubmit={(e) => void handleSubmit(e)}
-          className="flex items-center gap-2 border-t border-slate-200 p-3"
-        >
-          <input
-            type="text"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder="Ask a question about company SOPs..."
-            disabled={asking}
-            className="flex-1 rounded-xl border border-slate-200 px-4 py-2.5 text-sm focus:border-indigo-500 focus:outline-none disabled:bg-slate-50"
-          />
-          <button
-            type="submit"
-            disabled={asking || !input.trim()}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
-          >
-            <Send className="h-4 w-4" />
-            Ask
-          </button>
-        </form>
-      </div>
-
-      {/* Source Passage Inspector */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-          <h2 className="text-sm font-semibold text-slate-900">Source Passage</h2>
-          {activeCitation && (
-            <button
-              onClick={() => setActiveCitation(null)}
-              className="rounded p-1 text-slate-400 hover:bg-slate-100"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          )}
-        </div>
-
-        {activeCitation ? (
-          <div className="mt-4 space-y-3">
-            <div>
-              <div className="text-xs font-semibold text-indigo-700">
-                {activeCitation.documentName} ({activeCitation.version})
+            {asking && (
+              <div className="flex items-center gap-2 text-sm text-[#C6C6D0]" role="status">
+                <Loader2 className="h-4 w-4 animate-spin text-[#9DB4FF] motion-reduce:animate-none" aria-hidden="true" />
+                Searching current SOPs and writing a cited answer...
               </div>
-              <div className="text-xs text-slate-500">
-                {activeCitation.sectionHeading}
-                {activeCitation.pageNumber ? ` · Page ${activeCitation.pageNumber}` : ""}
-              </div>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs leading-relaxed text-slate-700 whitespace-pre-wrap">
-              {activeCitation.passage}
-            </div>
+            )}
+            <div ref={bottomRef} />
           </div>
-        ) : (
-          <p className="mt-4 text-xs text-slate-500">
-            Click any citation chip in an assistant response to inspect the exact
-            retrieved SOP passage here.
-          </p>
+        </div>
+
+        {!showWelcome && composer}
+      </section>
+
+      <aside
+        className={`${panelClass} hidden min-h-0 w-80 shrink-0 flex-col overflow-hidden xl:flex`}
+      >
+        <SourcePanel citation={activeCitation} onClose={() => setActiveCitation(null)} />
+      </aside>
+
+      {activeCitation && (
+        <div className="fixed inset-0 z-40 flex items-end bg-black/60 p-3 xl:hidden" onMouseDown={() => setActiveCitation(null)}>
+          <div
+            className={`${panelClass} max-h-[75dvh] w-full overflow-hidden`}
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <SourcePanel citation={activeCitation} onClose={() => setActiveCitation(null)} />
+          </div>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={pendingDeleteId != null}
+        title="Delete conversation"
+        description={
+          pendingConversation
+            ? `Delete “${pendingConversation.title}” and its saved messages? This cannot be undone.`
+            : "Delete this conversation and its saved messages? This cannot be undone."
+        }
+        confirmLabel="Delete conversation"
+        busy={deletingChat}
+        onCancel={() => {
+          if (!deletingChat) setPendingDeleteId(null);
+        }}
+        onConfirm={() => void handleConfirmDelete()}
+      />
+    </div>
+  );
+}
+
+function SourcePanel({
+  citation,
+  onClose,
+}: {
+  citation: Citation | null;
+  onClose: () => void;
+}) {
+  return (
+    <div className="flex h-full min-h-64 flex-col">
+      <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+        <h2 className="text-sm font-semibold text-[#F7F7F8]">Source passage</h2>
+        {citation && (
+          <button type="button" onClick={onClose} className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-[#C6C6D0] hover:bg-white/[0.06]" aria-label="Close source passage">
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
         )}
       </div>
+      {citation ? (
+        <div className="space-y-3 overflow-y-auto p-4">
+          <div>
+            <div className="text-sm font-semibold text-[#E7ECFF]">
+              {citation.documentName} ({citation.version})
+            </div>
+            <div className="mt-1 text-xs text-[#C6C6D0]">
+              {citation.sectionHeading}
+              {citation.pageNumber ? ` · Page ${citation.pageNumber}` : ""}
+            </div>
+          </div>
+          {citation.passage ? (
+            <div className="rounded-xl border border-white/10 bg-[#101010] p-3.5 text-sm leading-relaxed whitespace-pre-wrap text-[#E4E4EA]">
+              {citation.passage}
+            </div>
+          ) : (
+            <p className="rounded-xl border border-white/10 bg-[#101010] p-3.5 text-sm leading-relaxed text-[#C6C6D0]">
+              This saved answer cites the document, version, and section. The retrieved passage text is available on answers from the current session.
+            </p>
+          )}
+        </div>
+      ) : (
+        <p className="p-4 text-sm leading-relaxed text-[#C6C6D0]">
+          Select a citation to read the document name, version, section, and retrieved passage.
+        </p>
+      )}
     </div>
   );
 }

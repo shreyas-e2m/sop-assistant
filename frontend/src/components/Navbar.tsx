@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { BookOpenCheck, FileText, LogIn, LogOut, MessageSquareText } from "lucide-react";
+import { FileText, LogIn, LogOut, MessageSquareText } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 
 const NAV_ITEMS = [
@@ -25,35 +25,41 @@ export function Navbar() {
     : [];
 
   return (
-    <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/90 backdrop-blur">
-      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
-        <Link href="/" className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-600 text-white shadow-sm">
-            <BookOpenCheck className="h-5 w-5" />
-          </div>
-          <div className="leading-tight">
-            <div className="text-sm font-semibold text-slate-900">SOP Assistant</div>
-            <div className="text-[11px] font-medium text-slate-500">
-              Citations POC
-            </div>
-          </div>
+    <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0E0E0E]/80 backdrop-blur-xl">
+      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
+        <Link href="/" className="flex min-w-0 items-center gap-2.5 rounded-xl">
+          <span
+            aria-hidden="true"
+            className="iris-orb iris-mark"
+          />
+          <span className="min-w-0 leading-tight">
+            <span className="block truncate text-sm font-semibold tracking-tight text-[#F4F4F5]">
+              SOP Assistant
+            </span>
+            <span className="block text-[11px] font-medium text-[#B7B7C2]">
+              Grounded answers
+            </span>
+          </span>
         </Link>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3">
           {visibleNavItems.length > 0 && (
-            <nav className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+            <nav aria-label="Primary" className="flex items-center gap-1 rounded-xl border border-white/10 bg-white/[0.04] p-1">
               {visibleNavItems.map(({ href, label, icon: Icon }) => {
                 const isActive = pathname === href || pathname.startsWith(`${href}/`);
                 return (
                   <Link
                     key={href}
                     href={href}
-                    className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${isActive
-                      ? "bg-white text-indigo-700 shadow-sm"
-                      : "text-slate-600 hover:text-slate-900"
-                      }`}
+                    aria-current={isActive ? "page" : undefined}
+                    aria-label={label}
+                    className={`flex min-h-10 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition duration-200 motion-reduce:transition-none sm:px-3 ${
+                      isActive
+                        ? "bg-gradient-to-r from-[#2F6BFF] to-[#5A4CF5] text-white shadow-[0_6px_16px_rgba(47,107,255,0.28)]"
+                        : "text-[#C8C8D2] hover:bg-white/[0.06] hover:text-white"
+                    }`}
                   >
-                    <Icon className="h-4 w-4" />
+                    <Icon className="h-4 w-4" aria-hidden="true" />
                     <span className="hidden sm:inline">{label}</span>
                   </Link>
                 );
@@ -64,26 +70,27 @@ export function Navbar() {
           {user ? (
             <div className="flex items-center gap-2">
               <div className="hidden text-right sm:block">
-                <div className="text-xs font-semibold text-slate-800">{user.name}</div>
-                <div className="text-[10px] font-medium uppercase tracking-wide text-indigo-600">
+                <div className="text-xs font-semibold text-[#F4F4F5]">{user.name}</div>
+                <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[#A9B8FF]">
                   {user.role}
                 </div>
               </div>
               <button
                 type="button"
-                onClick={handleLogout}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                aria-label="Logout"
+                onClick={() => void handleLogout()}
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-xs font-medium text-[#F4F4F5] transition hover:bg-white/[0.08]"
               >
-                <LogOut className="h-3.5 w-3.5" />
+                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
                 <span className="hidden sm:inline">Logout</span>
               </button>
             </div>
           ) : (
             <Link
               href="/login"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#2F6BFF] to-[#5A4CF5] px-3 py-1.5 text-xs font-semibold text-white"
             >
-              <LogIn className="h-3.5 w-3.5" />
+              <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
               Sign In
             </Link>
           )}
